@@ -30,7 +30,7 @@ import { computeApiHealth } from './lib/serverHealth.js';
 import { combineAbortSignals } from './lib/abortSignals.js';
 
 import { redactSecrets } from './lib/llmErrors.js';
-import { publicModelName, resolveDeepSeekConfig, loggableModelName } from './lib/llmConfig.js';
+import { publicModelName, resolveDeepSeekConfig, resolveLlmEnv, loggableModelName } from './lib/llmConfig.js';
 import { jsonBodyErrorHandler } from './lib/jsonBodyErrors.js';
 import { matchPathRedirect, retiredPathRedirect } from './lib/matchPathRedirect.js';
 import { staticNotFound } from './lib/staticNotFound.js';
@@ -60,6 +60,7 @@ import { createValveFetch } from './lib/patch/valveFetch.js';
 import { createTaskAuth, createTaskDispatcher } from './lib/agent/tasks.js';
 import { createBucketStore, createFileStore, createJsonStore, createTraceStore } from './lib/agent/stores.js';
 import { createRemotePipeline, createTracePipeline } from './lib/agent/tracePipeline.js';
+import { createDshTracePipeline } from './packages/dsh/src/traceSource.js';
 import { createReplaySource } from './lib/agent/replaySource.js';
 import { agentModels } from './lib/agent/providers.js';
 import { writesSlowly } from './lib/agent/models.js';
@@ -76,6 +77,9 @@ import { createSteamWebApiClient } from './lib/upstream/steamWebApi.js';
 import { createIdTokenProvider, createOdotaParserClient } from './lib/upstream/odotaParser.js';
 import { chooseParseSubmitter, createSelfHostedParseSubmitter } from './lib/matchReview/selfHostedParse.js';
 import { loadConstantsSnapshot } from './lib/constantsSnapshot.js';
+import { createUserStore } from './lib/auth/store.js';
+import { createSessionManager, resolveSessionSecret } from './lib/auth/session.js';
+import { createAuthRouter } from './lib/auth/router.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -103,9 +107,10 @@ app.use((req, res, next) => {
   next();
 });
 
-const apiKey = process.env.DEEPSEEK_API_KEY;
+const llmEnv = resolveLlmEnv(process.env);
+const apiKey = llmEnv.apiKey;
 if (!apiKey) {
-  console.warn("WARNING: DEEPSEEK_API_KEY is not set in the server environment.");
+  console.warn("WARNING: OPENAI_API_KEY / DEEPSEEK_API_KEY is not set in the server environment.");
 }
 
 const steamApiKey = process.env.STEAM_WEB_API_KEY;
@@ -116,26 +121,25 @@ if (steamApiKey) {
 }
 
 const openai = apiKey ? new OpenAI({
-  baseURL: 'https://api.deepseek.com',
+  baseURL: llmEnv.baseURL,
   apiKey: apiKey,
 }) : null;
 
-// DeepSeek model + thinking mode (lib/llmConfig.js): env-tunable, defaults to
-// deepseek-flash with thinking disabled — review cards and follow-ups answer
-// inside a 40s deadline and thinking mode would blow through it.
+// LLM model + thinking mode (lib/llmConfig.js): supports custom OpenAI-compatible
+// endpoints via OPENAI_BASE_URL / OPENAI_API_KEY / OPENAI_MODEL as well as DeepSeek.
 const deepseekConfig = resolveDeepSeekConfig(process.env);
 const DEEPSEEK_MODEL = deepseekConfig.model;
-// Merged into every DeepSeek chat.completions.create body (thinking toggle);
+// Merged into chat.completions.create body (only when LLM_SEND_THINKING / official DeepSeek is enabled);
 const deepseekExtraBody = deepseekConfig.extraBody;
-// Never log the raw model value: a key/secret pasted into DEEPSEEK_MODEL must
+// Never log the raw model value: a key/secret pasted into *_MODEL must
 // not reach the logs — loggableModelName whitelists/masks it.
-console.log(`INFO: DeepSeek model=${loggableModelName(deepseekConfig.model)} thinking=${deepseekConfig.thinking}`);
+console.log(`INFO: DeepSeek model=${loggableModelName(deepseekConfig.model)} thinking=${deepseekConfig.thinking} baseURL=${llmEnv.baseURL} sendThinking=${llmEnv.sendThinking}`);
 if (deepseekConfig.legacyMappedFrom) {
   console.warn(`WARNING: DEEPSEEK_MODEL=${loggableModelName(deepseekConfig.legacyMappedFrom)} is a retired DeepSeek model name; using ${loggableModelName(deepseekConfig.model)} instead.`);
 }
 if (deepseekConfig.credentialMappedFrom) {
   // Value withheld on purpose: it looks like an API key/credential.
-  console.warn('WARNING: DEEPSEEK_MODEL looks like an API key/credential; ignoring it and using the default model instead.');
+  console.warn('WARNING: *_MODEL looks like an API key/credential; ignoring it and using the default model instead.');
 }
 
 // ============ External API URLs ============
@@ -831,7 +835,20 @@ const agentPipeline = (() => {
     return createRemotePipeline({ url: worker, getMatchDetail: agentReplaySource, auth: audience ? createIdTokenProvider({ audience }) : undefined, fallback, preferFallbackForCn, log: (msg) => console.warn(`[agent] ${msg}`), stageLog: (line) => console.log(line) });
   }
   const bin = process.env.DOTA_EXTRACT_BIN || '';
-  return bin && agentTraceBlobs ? createTracePipeline({ getMatchDetail: agentReplaySource, extractorBin: bin, store: agentTraces, log: (msg) => console.warn(`[agent] ${msg}`), stageLog: (line) => console.log(line) }) : null;
+  if (bin && agentTraceBlobs) {
+    return createTracePipeline({ getMatchDetail: agentReplaySource, extractorBin: bin, store: agentTraces, log: (msg) => console.warn(`[agent] ${msg}`), stageLog: (line) => console.log(line) });
+  }
+  const remoteTraceBase = (process.env.REMOTE_TRACE_API_BASE ?? 'https://dota2.ai').trim();
+  if (remoteTraceBase && remoteTraceBase !== '0' && remoteTraceBase.toLowerCase() !== 'false' && agentTraceBlobs) {
+    console.log(`INFO: using remote trace source (${remoteTraceBase}) for replay parsing; traces cached locally.`);
+    return createDshTracePipeline({
+      apiBase: remoteTraceBase,
+      traceStore: agentTraces,
+      getMatchDetail: agentReplaySource,
+      log: (msg) => console.warn(`[agent] ${msg}`),
+    });
+  }
+  return null;
 })();
 // AGENT_TASKS_QUEUE (projects/<p>/locations/<l>/queues/<q>) + AGENT_RUN_URL (this service's own https
 // origin) + AGENT_RUN_SA (the service account the queue calls back as): a started parse or review is queued
@@ -857,12 +874,14 @@ const agentComplete = agentOffer.default ? agentEngines[agentOffer.default].comp
 console.log(`INFO: review models offered: ${agentOffer.models.map((m) => m.id).join(', ') || 'none'}${agentOffer.default ? ` (default ${agentOffer.default})` : ''}`);
 // Named by id and by the variable that is missing or wrong, never by a value.
 for (const m of agentOffer.skipped) console.warn(`WARNING: review model ${m.id} not offered (${m.error}${m.needs ? `: ${m.needs}` : ''})`);
-const balanceMonitor = process.env.AGENT_BALANCE_CHECK === '0' ? null : createBalanceMonitor({
-  models: agentOffer.models,
-  warnBelow: Number.isFinite(Number(process.env.AGENT_BALANCE_WARN)) ? Number(process.env.AGENT_BALANCE_WARN) : undefined,
-  pauseBelow: Number.isFinite(Number(process.env.AGENT_BALANCE_PAUSE)) ? Number(process.env.AGENT_BALANCE_PAUSE) : undefined,
-  log: (msg) => console.warn(`WARNING: [agent] ${msg}`),
-});
+const balanceMonitor = (process.env.AGENT_BALANCE_CHECK !== '0' && (llmEnv.isOfficialDeepSeek || process.env.AGENT_BALANCE_CHECK === '1'))
+  ? createBalanceMonitor({
+      models: agentOffer.models,
+      warnBelow: Number.isFinite(Number(process.env.AGENT_BALANCE_WARN)) ? Number(process.env.AGENT_BALANCE_WARN) : undefined,
+      pauseBelow: Number.isFinite(Number(process.env.AGENT_BALANCE_PAUSE)) ? Number(process.env.AGENT_BALANCE_PAUSE) : undefined,
+      log: (msg) => console.warn(`WARNING: [agent] ${msg}`),
+    })
+  : null;
 balanceMonitor?.start();
 const agentService = createAgentService({
   traces: agentTraces,
@@ -884,6 +903,7 @@ const agentService = createAgentService({
 let httpServer = null;
 process.once('SIGTERM', () => {
   balanceMonitor?.stop();
+  try { userStore.close(); } catch {}
   const marked = Promise.race([agentService.shutdown(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
   const exit = () => marked.finally(() => process.exit(0));
   setTimeout(exit, 8500).unref();
@@ -1019,6 +1039,16 @@ app.post('/api/events', (req, res) => {
   }));
   return res.status(202).json({ ok: true });
 });
+
+const userDbPath = (process.env.USER_DB_PATH || '').trim() || path.join(__dirname, 'data', 'users.db');
+const userStore = createUserStore(userDbPath);
+const authSessions = createSessionManager({
+  secret: resolveSessionSecret({
+    envSecret: process.env.AUTH_SESSION_SECRET,
+    secretFilePath: userDbPath === ':memory:' ? '' : path.join(path.dirname(userDbPath), '.auth_secret'),
+  }),
+});
+app.use(createAuthRouter({ store: userStore, sessions: authSessions }));
 
 // URLs that are not pages any more (lib/matchPathRedirect.js), before
 // static/SPA: /match/:id → /r/:id; /new, /m, /legacy → / (keeping ?lang).
