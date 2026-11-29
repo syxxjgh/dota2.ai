@@ -80,6 +80,7 @@ import { loadConstantsSnapshot } from './lib/constantsSnapshot.js';
 import { createUserStore } from './lib/auth/store.js';
 import { createSessionManager, resolveSessionSecret } from './lib/auth/session.js';
 import { createAuthRouter } from './lib/auth/router.js';
+import { createSmtpMailer } from './lib/auth/mailer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1048,7 +1049,18 @@ const authSessions = createSessionManager({
     secretFilePath: userDbPath === ':memory:' ? '' : path.join(path.dirname(userDbPath), '.auth_secret'),
   }),
 });
-app.use(createAuthRouter({ store: userStore, sessions: authSessions }));
+const authMailer = createSmtpMailer(process.env);
+if (authMailer.configured) {
+  console.log(`INFO: Auth SMTP configured host=${authMailer.host}:${authMailer.port} user=${authMailer.user}`);
+} else {
+  console.log('INFO: Auth SMTP not configured (email verification disabled until SMTP_* is set).');
+}
+app.use(createAuthRouter({
+  store: userStore,
+  sessions: authSessions,
+  mailer: authMailer,
+  log: (msg) => console.warn(`[auth] ${msg}`),
+}));
 
 // URLs that are not pages any more (lib/matchPathRedirect.js), before
 // static/SPA: /match/:id → /r/:id; /new, /m, /legacy → / (keeping ?lang).

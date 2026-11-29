@@ -1,13 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { rememberAccount } from '../coach/accountInput';
-import { bindSteamId, fetchMe, loginUser, logoutUser, registerUser, type AuthUser } from './api';
+import { bindEmail as apiBindEmail, bindSteamId, fetchMe, loginUser, logoutUser, registerUser, sendEmailCode, type AuthUser } from './api';
 
 interface AuthContextValue {
   user: AuthUser | null;
+  emailConfigured: boolean;
   loading: boolean;
   login: (username: string, password: string) => Promise<AuthUser>;
-  register: (username: string, password: string, steamId?: string) => Promise<AuthUser>;
+  register: (input: { username: string; email: string; code: string; password: string; steamId?: string }) => Promise<AuthUser>;
   logout: () => Promise<void>;
+  sendCode: (input: { email: string; purpose: 'register' | 'bind_email'; lang?: string }) => Promise<{ expiresInSec: number; retryAfterSec: number }>;
+  bindEmail: (email: string, code: string) => Promise<AuthUser>;
   bindSteam: (steamId: string | null) => Promise<AuthUser>;
 }
 
@@ -15,6 +18,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [emailConfigured, setEmailConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const syncAccount = useCallback((nextUser: AuthUser | null) => {
@@ -26,10 +30,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     let active = true;
     fetchMe()
-      .then((u) => {
+      .then((res) => {
         if (!active) return;
-        setUser(u);
-        syncAccount(u);
+        setUser(res.user);
+        setEmailConfigured(res.emailConfigured);
+        syncAccount(res.user);
       })
       .catch(() => {
         if (active) setUser(null);
@@ -47,8 +52,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return u;
   }, [syncAccount]);
 
-  const register = useCallback(async (username: string, password: string, steamId?: string) => {
-    const u = await registerUser({ username, password, ...(steamId?.trim() ? { steamId: steamId.trim() } : {}) });
+  const register = useCallback(async (input: { username: string; email: string; code: string; password: string; steamId?: string }) => {
+    const u = await registerUser({
+      username: input.username,
+      email: input.email,
+      code: input.code,
+      password: input.password,
+      ...(input.steamId?.trim() ? { steamId: input.steamId.trim() } : {}),
+    });
     setUser(u);
     syncAccount(u);
     return u;
@@ -60,6 +71,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     rememberAccount(null);
   }, []);
 
+  const sendCode = useCallback(async (input: { email: string; purpose: 'register' | 'bind_email'; lang?: string }) => {
+    const res = await sendEmailCode(input);
+    return { expiresInSec: res.expiresInSec, retryAfterSec: res.retryAfterSec };
+  }, []);
+
+  const bindEmail = useCallback(async (email: string, code: string) => {
+    const u = await apiBindEmail({ email, code });
+    setUser(u);
+    return u;
+  }, []);
+
   const bindSteam = useCallback(async (steamId: string | null) => {
     const u = await bindSteamId(steamId);
     setUser(u);
@@ -68,7 +90,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, bindSteam }}>
+    <AuthContext.Provider value={{ user, emailConfigured, loading, login, register, logout, sendCode, bindEmail, bindSteam }}>
       {children}
     </AuthContext.Provider>
   );
@@ -79,10 +101,13 @@ export function useAuth(): AuthContextValue {
   if (!ctx) {
     return {
       user: null,
+      emailConfigured: false,
       loading: false,
       login: async () => { throw new Error('AuthProvider missing'); },
       register: async () => { throw new Error('AuthProvider missing'); },
       logout: async () => {},
+      sendCode: async () => { throw new Error('AuthProvider missing'); },
+      bindEmail: async () => { throw new Error('AuthProvider missing'); },
       bindSteam: async () => { throw new Error('AuthProvider missing'); },
     };
   }
