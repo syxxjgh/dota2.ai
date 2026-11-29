@@ -230,3 +230,78 @@
   font-size: 12px;
   color: #4ade80;
 }
+
+.cx-auth-gate {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: radial-gradient(circle at top, rgba(229, 174, 78, 0.08), transparent 55%), #0b0e14;
+  color: var(--text, #eef1f6);
+}
+
+.cx-auth-gate-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--panel, #11151d);
+  border: 1px solid var(--line-2, rgba(255, 255, 255, 0.16));
+  border-radius: 16px;
+  padding: 22px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+}
+
+.cx-auth-gate-loading {
+  text-align: center;
+  padding: 36px 22px;
+}
+
+.cx-auth-gate-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.cx-auth-gate-brand {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--accent, #e5ae4e);
+}
+
+.cx-auth-gate-langs {
+  display: flex;
+  gap: 4px;
+}
+
+.cx-auth-gate-langs button {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2, rgba(255, 255, 255, 0.14));
+  background: transparent;
+  color: var(--muted, #9aa4b2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cx-auth-gate-langs button.is-on {
+  color: var(--text, #eef1f6);
+  border-color: var(--accent, #e5ae4e);
+  background: rgba(229, 174, 78, 0.14);
+}
+
+.cx-auth-gate-title {
+  margin: 0 0 6px;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--text, #eef1f6);
+}
+
+.cx-auth-gate-desc {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted, #9aa4b2);
+}

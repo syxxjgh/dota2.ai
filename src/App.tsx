@@ -6,6 +6,7 @@ import { FlagsProvider } from './v2/FlagsProvider';
 import { CoachHome, CoachPlayerPage } from './coach/CoachApp';
 import { AgentMatchPage } from './agent/AgentMatchPage';
 import { AuthProvider } from './auth/AuthContext';
+import { AuthGate } from './auth/AuthGate';
 
 /** Any path that is not a page goes home, keeping the language choice. */
 const ToHome: React.FC = () => {
@@ -36,7 +37,9 @@ const App: React.FC = () => (
     <I18nProvider>
       <FlagsProvider>
         <AuthProvider>
-          <AppRoutes />
+          <AuthGate>
+            <AppRoutes />
+          </AuthGate>
         </AuthProvider>
       </FlagsProvider>
     </I18nProvider>

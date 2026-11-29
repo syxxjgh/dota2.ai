@@ -8,7 +8,7 @@ import express from 'express';
 import { parseSteamId } from '../../lib/auth/steamId.js';
 import { createUserStore } from '../../lib/auth/store.js';
 import { createSessionManager, SESSION_COOKIE_NAME } from '../../lib/auth/session.js';
-import { createAuthRouter } from '../../lib/auth/router.js';
+import { createAuthRouter, createRequireAuthMiddleware } from '../../lib/auth/router.js';
 import { buildVerificationEmail } from '../../lib/auth/mailer.js';
 
 describe('auth, email verification, and SteamID binding', () => {
@@ -226,6 +226,75 @@ describe('auth, email verification, and SteamID binding', () => {
         body: JSON.stringify({ username: 'new@syxxjgh.cn', password: 'password123' }),
       });
       expect(loginRes.status).toBe(200);
+    } finally {
+      server.close();
+      store.close();
+    }
+  });
+
+  it('enforces authRequired gate on /api/* while keeping /api/auth/*, /api/health, and /mcp open', async () => {
+    const store = createUserStore(':memory:');
+    const sessions = createSessionManager({ secret: '0123456789abcdef0123456789abcdef' });
+    const sentEmails: { to: string; code: string }[] = [];
+    const mailer = {
+      configured: true,
+      async sendVerificationCode({ to, code }: { to: string; code: string }) {
+        sentEmails.push({ to, code });
+      },
+    };
+    const app = express();
+    app.use(express.json());
+    app.get('/api/health', (_req: unknown, res: { json: (v: unknown) => void }) => res.json({ status: 'ok' }));
+    app.use(createAuthRouter({ store, sessions, mailer, authRequired: true }));
+    app.use(createRequireAuthMiddleware({ store, sessions, enabled: true }));
+    app.get('/api/protected', (req: { authUser?: { username: string } }, res: { json: (v: unknown) => void }) => {
+      res.json({ ok: true, user: req.authUser?.username ?? null });
+    });
+    app.post('/mcp', (_req: unknown, res: { json: (v: unknown) => void }) => res.json({ jsonrpc: '2.0', result: { ok: true } }));
+
+    const server = await new Promise<import('node:http').Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const addr = server.address() as import('node:net').AddressInfo;
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const meRes = await fetch(`${base}/api/auth/me`);
+      expect(meRes.status).toBe(200);
+      const meJson = await meRes.json();
+      expect(meJson).toEqual({ user: null, emailConfigured: true, authRequired: true });
+
+      const healthRes = await fetch(`${base}/api/health`);
+      expect(healthRes.status).toBe(200);
+
+      const mcpRes = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      expect(mcpRes.status).toBe(200);
+
+      const unauthRes = await fetch(`${base}/api/protected`);
+      expect(unauthRes.status).toBe(401);
+      expect(await unauthRes.json()).toEqual({ code: 'auth_required', error: 'Login required' });
+
+      await fetch(`${base}/api/auth/send-code`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'gate@syxxjgh.cn', purpose: 'register' }),
+      });
+      const regRes = await fetch(`${base}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'gateuser',
+          email: 'gate@syxxjgh.cn',
+          code: sentEmails[0].code,
+          password: 'password123',
+        }),
+      });
+      expect(regRes.status).toBe(201);
+      const cookie = (regRes.headers.get('set-cookie') || '').split(';')[0];
+
+      const authedRes = await fetch(`${base}/api/protected`, { headers: { Cookie: cookie } });
+      expect(authedRes.status).toBe(200);
+      expect(await authedRes.json()).toEqual({ ok: true, user: 'gateuser' });
     } finally {
       server.close();
       store.close();

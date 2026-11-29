@@ -79,7 +79,7 @@ import { chooseParseSubmitter, createSelfHostedParseSubmitter } from './lib/matc
 import { loadConstantsSnapshot } from './lib/constantsSnapshot.js';
 import { createUserStore } from './lib/auth/store.js';
 import { createSessionManager, resolveSessionSecret } from './lib/auth/session.js';
-import { createAuthRouter } from './lib/auth/router.js';
+import { createAuthRouter, createRequireAuthMiddleware } from './lib/auth/router.js';
 import { createSmtpMailer } from './lib/auth/mailer.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -510,6 +510,38 @@ app.get('/api/health', async (req, res) => {
     }
   });
 });
+
+// ============ User Authentication & Mandatory Login Gate ============
+const userDbPath = (process.env.USER_DB_PATH || '').trim() || path.join(__dirname, 'data', 'users.db');
+const userStore = createUserStore(userDbPath);
+const authSessions = createSessionManager({
+  secret: resolveSessionSecret({
+    envSecret: process.env.AUTH_SESSION_SECRET,
+    secretFilePath: userDbPath === ':memory:' ? '' : path.join(path.dirname(userDbPath), '.auth_secret'),
+  }),
+});
+const authMailer = createSmtpMailer(process.env);
+if (authMailer.configured) {
+  console.log(`INFO: Auth SMTP configured host=${authMailer.host}:${authMailer.port} user=${authMailer.user}`);
+} else {
+  console.log('INFO: Auth SMTP not configured (email verification disabled until SMTP_* is set).');
+}
+const authRequired = process.env.AUTH_REQUIRED !== '0';
+app.use(createAuthRouter({
+  store: userStore,
+  sessions: authSessions,
+  mailer: authMailer,
+  authRequired,
+  log: (msg) => console.warn(`[auth] ${msg}`),
+}));
+app.use(createRequireAuthMiddleware({
+  store: userStore,
+  sessions: authSessions,
+  enabled: authRequired,
+}));
+if (authRequired) {
+  console.log('INFO: Mandatory login gate enabled (set AUTH_REQUIRED=0 to allow anonymous use).');
+}
 
 // ============ Constants warm-load (non-blocking, with retry) ============
 const WARM_CONSTANTS_MAX_ATTEMPTS = 5;
@@ -1040,27 +1072,6 @@ app.post('/api/events', (req, res) => {
   }));
   return res.status(202).json({ ok: true });
 });
-
-const userDbPath = (process.env.USER_DB_PATH || '').trim() || path.join(__dirname, 'data', 'users.db');
-const userStore = createUserStore(userDbPath);
-const authSessions = createSessionManager({
-  secret: resolveSessionSecret({
-    envSecret: process.env.AUTH_SESSION_SECRET,
-    secretFilePath: userDbPath === ':memory:' ? '' : path.join(path.dirname(userDbPath), '.auth_secret'),
-  }),
-});
-const authMailer = createSmtpMailer(process.env);
-if (authMailer.configured) {
-  console.log(`INFO: Auth SMTP configured host=${authMailer.host}:${authMailer.port} user=${authMailer.user}`);
-} else {
-  console.log('INFO: Auth SMTP not configured (email verification disabled until SMTP_* is set).');
-}
-app.use(createAuthRouter({
-  store: userStore,
-  sessions: authSessions,
-  mailer: authMailer,
-  log: (msg) => console.warn(`[auth] ${msg}`),
-}));
 
 // URLs that are not pages any more (lib/matchPathRedirect.js), before
 // static/SPA: /match/:id → /r/:id; /new, /m, /legacy → / (keeping ?lang).

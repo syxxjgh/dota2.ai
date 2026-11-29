@@ -5,6 +5,7 @@ import { bindEmail as apiBindEmail, bindSteamId, fetchMe, loginUser, logoutUser,
 interface AuthContextValue {
   user: AuthUser | null;
   emailConfigured: boolean;
+  authRequired: boolean;
   loading: boolean;
   login: (username: string, password: string) => Promise<AuthUser>;
   register: (input: { username: string; email: string; code: string; password: string; steamId?: string }) => Promise<AuthUser>;
@@ -19,6 +20,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [emailConfigured, setEmailConfigured] = useState(false);
+  const [authRequired, setAuthRequired] = useState(true);
   const [loading, setLoading] = useState(true);
 
   const syncAccount = useCallback((nextUser: AuthUser | null) => {
@@ -34,6 +36,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!active) return;
         setUser(res.user);
         setEmailConfigured(res.emailConfigured);
+        setAuthRequired(res.authRequired);
         syncAccount(res.user);
       })
       .catch(() => {
@@ -90,7 +93,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, emailConfigured, loading, login, register, logout, sendCode, bindEmail, bindSteam }}>
+    <AuthContext.Provider value={{ user, emailConfigured, authRequired, loading, login, register, logout, sendCode, bindEmail, bindSteam }}>
       {children}
     </AuthContext.Provider>
   );
@@ -102,6 +105,7 @@ export function useAuth(): AuthContextValue {
     return {
       user: null,
       emailConfigured: false,
+      authRequired: false,
       loading: false,
       login: async () => { throw new Error('AuthProvider missing'); },
       register: async () => { throw new Error('AuthProvider missing'); },

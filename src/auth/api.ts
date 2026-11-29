@@ -37,9 +37,13 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export async function fetchMe(): Promise<{ user: AuthUser | null; emailConfigured: boolean }> {
-  const data = await requestJson<{ user: AuthUser | null; emailConfigured?: boolean }>('/api/auth/me');
-  return { user: data.user ?? null, emailConfigured: Boolean(data.emailConfigured) };
+export async function fetchMe(): Promise<{ user: AuthUser | null; emailConfigured: boolean; authRequired: boolean }> {
+  const data = await requestJson<{ user: AuthUser | null; emailConfigured?: boolean; authRequired?: boolean }>('/api/auth/me');
+  return {
+    user: data.user ?? null,
+    emailConfigured: Boolean(data.emailConfigured),
+    authRequired: data.authRequired !== false,
+  };
 }
 
 export async function sendEmailCode(input: { email: string; purpose: 'register' | 'bind_email'; lang?: string }): Promise<{ ok: true; expiresInSec: number; retryAfterSec: number }> {
