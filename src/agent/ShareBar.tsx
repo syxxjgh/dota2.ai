@@ -58,7 +58,7 @@ async function copyText(text: string): Promise<boolean> {
 
 const touch = () => typeof navigator.share === 'function' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
 
-export const ShareBar: React.FC<{ matchId: string; hero: string; lang: Lang; plan?: string | null; focusFight?: string | null; model?: string | null }> = ({ matchId, hero, lang, plan = null, focusFight = null, model = null }) => {
+export const ShareBar: React.FC<{ matchId: string; hero: string; lang: Lang; plan?: string | null; focusFight?: string | null; model?: string | null; exportControl?: React.ReactNode }> = ({ matchId, hero, lang, plan = null, focusFight = null, model = null, exportControl = null }) => {
   const runtime = useDota2AiRuntime();
   const [copied, setCopied] = useState<Target | null>(null);
   const [manual, setManual] = useState<string | null>(null);
@@ -97,6 +97,7 @@ export const ShareBar: React.FC<{ matchId: string; hero: string; lang: Lang; pla
       <div className="ag-share-row">
         <button type="button" className="ag-btn is-primary" onClick={() => { void share('team'); }}>{copied === 'team' ? T.teamCopied[lang] : T.team[lang]}</button>
         <button type="button" className="ag-btn" onClick={() => { void share('self'); }}>{copied === 'self' ? T.copied[lang] : T.self[lang]}</button>
+        {exportControl}
         {runtime.onDiscussInHost && (
           <button
             type="button"

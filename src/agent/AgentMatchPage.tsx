@@ -11,6 +11,7 @@ import { fetchEvidence } from './api';
 import { HeroTrackMap, type HeroTrackMapHandle } from './HeroTrackMap';
 import { MatchHeroBanner } from './MatchHeroBanner';
 import { CoachChatIcon, PanelToggleIcon } from './DotaIcons';
+import { ExportMenu } from './ExportMenu';
 import { ShareBar } from './ShareBar';
 import { useReadyCallback } from './readyCallback';
 import {
@@ -219,6 +220,15 @@ export const AgentMatchPage: React.FC = () => {
               ))}
             </div>
             <div className="ag-subnav-tools">
+              <ExportMenu
+                matchId={matchId}
+                lang={lang}
+                hero={hero}
+                review={state.review}
+                board={board}
+                model={writtenBy}
+                variant="subnav"
+              />
               <button
                 type="button"
                 className="ag-subnav-coach"
@@ -266,7 +276,27 @@ export const AgentMatchPage: React.FC = () => {
               onJumpMap={hasTrace ? (preset, mode) => trackMapRef.current?.focusWindow(preset, mode) : undefined}
               trackMap={hasTrace ? <HeroTrackMap ref={trackMapRef} anchorId="tactical-map" matchId={matchId} hero={hero.hero} lang={lang} heroes={roster} collapsible /> : null}
               board={scoreboard}
-              share={<ShareBar matchId={matchId} hero={hero.hero} lang={lang} plan={plan} focusFight={focusFight} model={writtenBy} />}
+              share={
+                <ShareBar
+                  matchId={matchId}
+                  hero={hero.hero}
+                  lang={lang}
+                  plan={plan}
+                  focusFight={focusFight}
+                  model={writtenBy}
+                  exportControl={
+                    <ExportMenu
+                      matchId={matchId}
+                      lang={lang}
+                      hero={hero}
+                      review={state.review}
+                      board={board}
+                      model={writtenBy}
+                      variant="share"
+                    />
+                  }
+                />
+              }
               quick={!slow}
               runMeta={state.usage || Number.isInteger(state.steps) ? {
                 model: state.model,
